@@ -10,9 +10,12 @@ final class BridgeProtocolTest {
         jadeBlockIconsRoundTripPreservesEntries();
         jadeFurnitureProbeRoundTripPreservesRequest();
         jadeFurnitureIconRoundTripPreservesAppearance();
+        jadeBlockProbeRoundTripPreservesPosition();
+        jadeBlockInfoRoundTripPreservesIdAndAppearance();
+        jadeBlockInfoAllowsMissingAppearance();
         jadeIconDecoderRejectsTruncatedAppearance();
         fixedWindowLimiterRejectsOverflowAndResets();
-        System.out.println("BridgeProtocolTest: 9 tests passed");
+        System.out.println("BridgeProtocolTest: 12 tests passed");
     }
 
     private static void frameRoundTripPreservesHeaderAndPayload() {
@@ -99,6 +102,40 @@ final class BridgeProtocolTest {
         check(decoded.entityId() == 4096, "furniture icon entity id");
         check(decoded.ceId().equals("demo:chair"), "furniture icon CE id");
         check(java.util.Arrays.equals(decoded.appearance(), new byte[]{9, 8, 7}), "furniture icon appearance");
+    }
+
+    private static void jadeBlockProbeRoundTripPreservesPosition() {
+        var probe = new JadeIconProtocol.BlockProbe(21, -1000, 70, 2048);
+
+        var decoded = JadeIconProtocol.decodeBlockProbe(JadeIconProtocol.encodeBlockProbe(probe));
+
+        check(decoded.requestId() == 21, "block probe request id");
+        check(decoded.x() == -1000, "block probe x");
+        check(decoded.y() == 70, "block probe y");
+        check(decoded.z() == 2048, "block probe z");
+    }
+
+    private static void jadeBlockInfoRoundTripPreservesIdAndAppearance() {
+        var response = new JadeIconProtocol.BlockInfo(22, "waystones:andesite_waystone_active", new byte[]{3, 2, 1});
+
+        var decoded = JadeIconProtocol.decodeBlockInfo(JadeIconProtocol.encodeBlockInfo(response));
+
+        check(decoded.requestId() == 22, "block info request id");
+        check(decoded.ceId().equals("waystones:andesite_waystone_active"), "block info CE id");
+        check(java.util.Arrays.equals(decoded.appearance(), new byte[]{3, 2, 1}), "block info appearance");
+    }
+
+    private static void jadeBlockInfoAllowsMissingAppearance() {
+        var response = new JadeIconProtocol.BlockInfo(23, "demo:machine", new byte[0]);
+
+        var decoded = JadeIconProtocol.decodeBlockInfo(JadeIconProtocol.encodeBlockInfo(response));
+
+        check(decoded.ceId().equals("demo:machine"), "block info id without appearance");
+        check(decoded.appearance().length == 0, "block info empty appearance");
+
+        var notCe = JadeIconProtocol.decodeBlockInfo(JadeIconProtocol.encodeBlockInfo(
+                new JadeIconProtocol.BlockInfo(24, "", new byte[0])));
+        check(notCe.ceId().isEmpty(), "block info not-a-CE-block reply");
     }
 
     private static void jadeIconDecoderRejectsTruncatedAppearance() {

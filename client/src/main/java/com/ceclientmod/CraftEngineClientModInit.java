@@ -1,6 +1,7 @@
 package com.ceclientmod;
 
 import com.ceclientmod.cache.CeBlockRegistry;
+import com.ceclientmod.cache.CeBlockProbeRegistry;
 import com.ceclientmod.cache.CeBrewingRegistry;
 import com.ceclientmod.cache.CeCraftingRegistry;
 import com.ceclientmod.cache.CeItemRegistry;
@@ -8,6 +9,7 @@ import com.ceclientmod.cache.CeBlockIconRegistry;
 import com.ceclientmod.cache.CeFurnitureIconRegistry;
 import com.ceclientmod.cache.CeSmithingRegistry;
 import com.ceclientmod.net.BridgeChannels;
+import com.ceclientmod.net.BlockProbePayload;
 import com.ceclientmod.net.ChunkAssembler;
 import com.ceclientmod.net.ChunkPayload;
 import com.ceclientmod.net.HelloPayload;
@@ -38,6 +40,7 @@ public final class CraftEngineClientModInit implements ClientModInitializer {
     private static final CeCraftingRegistry CRAFTING_DISPLAY = new CeCraftingRegistry();
     private static final CeSmithingRegistry SMITHING_DISPLAY = new CeSmithingRegistry();
     private static final CeBlockIconRegistry BLOCK_ICONS = new CeBlockIconRegistry();
+    private static final CeBlockProbeRegistry BLOCK_PROBES = new CeBlockProbeRegistry();
     private static final CeFurnitureIconRegistry FURNITURE_ICONS = new CeFurnitureIconRegistry();
 
     private static final int HELLO_MAX_ATTEMPTS = 200; // ~10s at 20 ticks/sec
@@ -68,6 +71,10 @@ public final class CraftEngineClientModInit implements ClientModInitializer {
         return BLOCK_ICONS;
     }
 
+    public static CeBlockProbeRegistry blockProbes() {
+        return BLOCK_PROBES;
+    }
+
     public static CeFurnitureIconRegistry furnitureIcons() {
         return FURNITURE_ICONS;
     }
@@ -81,8 +88,10 @@ public final class CraftEngineClientModInit implements ClientModInitializer {
         PayloadTypeRegistry.clientboundPlay().register(BridgeChannels.SMITHING_DISPLAY, ChunkPayload.codecFor(BridgeChannels.SMITHING_DISPLAY));
         PayloadTypeRegistry.clientboundPlay().register(BridgeChannels.BLOCK_ICONS, ChunkPayload.codecFor(BridgeChannels.BLOCK_ICONS));
         PayloadTypeRegistry.clientboundPlay().register(BridgeChannels.FURNITURE_ICON, ChunkPayload.codecFor(BridgeChannels.FURNITURE_ICON));
+        PayloadTypeRegistry.clientboundPlay().register(BridgeChannels.BLOCK_INFO, ChunkPayload.codecFor(BridgeChannels.BLOCK_INFO));
         PayloadTypeRegistry.serverboundPlay().register(HelloPayload.TYPE, HelloPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(FurnitureProbePayload.TYPE, FurnitureProbePayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(BlockProbePayload.TYPE, BlockProbePayload.CODEC);
 
         ChunkAssembler itemsAssembler = new ChunkAssembler("items");
         ChunkAssembler blocksAssembler = new ChunkAssembler("blocks");
@@ -91,6 +100,7 @@ public final class CraftEngineClientModInit implements ClientModInitializer {
         ChunkAssembler smithingDisplayAssembler = new ChunkAssembler("smithing_display");
         ChunkAssembler blockIconsAssembler = new ChunkAssembler("block_icons");
         ChunkAssembler furnitureIconAssembler = new ChunkAssembler("furniture_icon");
+        ChunkAssembler blockInfoAssembler = new ChunkAssembler("block_info");
 
         ClientPlayNetworking.registerGlobalReceiver(BridgeChannels.ITEMS, (payload, context) ->
                 itemsAssembler.accept(payload).ifPresent(full -> {
@@ -107,6 +117,7 @@ public final class CraftEngineClientModInit implements ClientModInitializer {
                 blocksAssembler.accept(payload).ifPresent(full -> {
                     try {
                         BLOCKS.readFrom(new DataInputStream(new ByteArrayInputStream(full)));
+                        BLOCK_PROBES.clear();
                         LOGGER.info("ceclientmod: loaded CraftEngine block visual mappings");
                     } catch (Exception e) {
                         LOGGER.warn("ceclientmod: failed to parse blocks sync", e);
@@ -149,6 +160,7 @@ public final class CraftEngineClientModInit implements ClientModInitializer {
                 blockIconsAssembler.accept(payload).ifPresent(full -> {
                     try {
                         BLOCK_ICONS.readFrom(full);
+                        BLOCK_PROBES.clear();
                         FURNITURE_ICONS.resetForSync();
                         LOGGER.info("ceclientmod: loaded CraftEngine Jade block icons");
                     } catch (Exception e) {
@@ -165,6 +177,15 @@ public final class CraftEngineClientModInit implements ClientModInitializer {
                     }
                 }));
 
+        ClientPlayNetworking.registerGlobalReceiver(BridgeChannels.BLOCK_INFO, (payload, context) ->
+                blockInfoAssembler.accept(payload).ifPresent(full -> {
+                    try {
+                        BLOCK_PROBES.accept(full);
+                    } catch (Exception e) {
+                        LOGGER.warn("ceclientmod: failed to parse Jade block info response", e);
+                    }
+                }));
+
         // canSend(HELLO) is frequently still false right at JOIN - the server's channel-advertisement
         // packet hasn't necessarily been processed client-side yet, so a one-shot send here silently
         // did nothing most of the time. Retry every client tick until it succeeds (typically within a
@@ -177,7 +198,9 @@ public final class CraftEngineClientModInit implements ClientModInitializer {
             smithingDisplayAssembler.clear();
             blockIconsAssembler.clear();
             furnitureIconAssembler.clear();
+            blockInfoAssembler.clear();
             BLOCK_ICONS.clear();
+            BLOCK_PROBES.clear();
             FURNITURE_ICONS.clear();
             helloPending = true;
             helloAttempts = 0;
