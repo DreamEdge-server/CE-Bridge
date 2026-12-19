@@ -14,12 +14,12 @@ import java.util.stream.Collectors;
  * RISK (see design plan risk item #6): the exact property-value string formatting must be verified
  * against a real CraftEngine block in-game and adjusted here if it disagrees with the server's format.
  */
-final class BlockStateStringifier {
+public final class BlockStateStringifier {
 
     private BlockStateStringifier() {
     }
 
-    static String stringify(BlockState state) {
+    public static String stringify(BlockState state) {
         String id = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
         String props = state.getValues()
                 .sorted(Comparator.comparing(v -> v.property().getName()))

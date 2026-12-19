@@ -58,6 +58,7 @@ public final class SyncManager {
     private volatile byte[] itemsPayload = emptyCountPayload();
     private volatile byte[] blocksPayload = emptyCountPayload();
     private volatile byte[] blockIconsPayload = JadeIconProtocol.encodeBlockIcons(List.of());
+    private volatile Map<String, byte[]> blockAppearances = Map.of();
     private volatile byte[] brewingPayload = emptyCountPayload();
     private volatile byte[] craftingDisplayPayload = emptyCountPayload();
     private volatile Set<String> craftingDisplayRecipeIds = Set.of();
@@ -79,6 +80,11 @@ public final class SyncManager {
 
     public byte[] blockIconsPayload() {
         return blockIconsPayload;
+    }
+
+    /** Encoded client-bound item appearance per CraftEngine block id, used by Jade's position probe. */
+    public Map<String, byte[]> blockAppearances() {
+        return blockAppearances;
     }
 
     public byte[] brewingPayload() {
@@ -586,6 +592,7 @@ public final class SyncManager {
             loadedBlocks = CraftEngineBlocks.loadedBlocks();
         } catch (Throwable t) {
             plugin.getLogger().log(Level.WARNING, "Failed to read CraftEngine block items for Jade icons", t);
+            blockAppearances = Map.of();
             return JadeIconProtocol.encodeBlockIcons(List.of());
         }
 
@@ -603,13 +610,35 @@ public final class SyncManager {
                 plugin.getLogger().log(Level.WARNING, "Failed to build Jade icon from CraftEngine item '" + entry.getKey() + "'", t);
             }
         }
+        // A block can reference its display item through settings.item instead of having its own
+        // block_item (e.g. Waystones' *_active blocks use the inactive waystone item). Without this
+        // fallback those blocks have no icon entry at all, so Jade falls back to the carrier block's
+        // vanilla name/icon (e.g. "jungle leaves") even though the CraftEngine id is known.
+        for (Map.Entry<Key, BlockDefinition> entry : loadedBlocks.entrySet()) {
+            if (iconsByBlock.containsKey(entry.getKey())) continue;
+            try {
+                ImmutableBlockState defaultState = entry.getValue().defaultState();
+                if (defaultState == null || defaultState.settings() == null) continue;
+                Key itemId = defaultState.settings().itemId();
+                if (itemId == null) continue;
+                BukkitItemDefinition definition = CraftEngineItems.byId(itemId);
+                if (definition == null) continue;
+                ItemStack stack = definition.buildBukkitItem(ItemBuildContext.empty(), 1);
+                if (stack == null || stack.getType().isAir()) continue;
+                iconsByBlock.put(entry.getKey(), toClientBoundStack(stack));
+            } catch (Throwable t) {
+                plugin.getLogger().log(Level.WARNING, "Failed to build Jade fallback icon for CraftEngine block '" + entry.getKey() + "'", t);
+            }
+        }
 
         List<JadeIconProtocol.BlockIcon> icons = new ArrayList<>();
+        Map<String, byte[]> appearancesByBlock = new java.util.LinkedHashMap<>();
         for (Map.Entry<Key, BlockDefinition> entry : loadedBlocks.entrySet()) {
             ItemStack stack = iconsByBlock.get(entry.getKey());
             if (stack == null) continue;
             try {
                 byte[] appearance = encodeItemAppearance(stack);
+                appearancesByBlock.put(entry.getKey().asString(), appearance);
                 for (ImmutableBlockState state : entry.getValue().variantProvider().states()) {
                     for (String visual : clientsideStateStrings(state)) {
                         icons.add(new JadeIconProtocol.BlockIcon(visual, entry.getKey().asString(), appearance));
@@ -619,6 +648,7 @@ public final class SyncManager {
                 plugin.getLogger().log(Level.WARNING, "Failed to export Jade icon for CraftEngine block '" + entry.getKey() + "'", t);
             }
         }
+        blockAppearances = Map.copyOf(appearancesByBlock);
         return JadeIconProtocol.encodeBlockIcons(icons);
     }
 
