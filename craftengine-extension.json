@@ -1,0 +1,8 @@
+{
+  "name": { "en": "CE-Bridge", "zh-Hans": "CE-Bridge" },
+  "author": { "en": "TH2403y", "zh-Hans": "TH2403y" },
+  "description": {
+    "en": "View CraftEngine items and recipes in JEI and identify blocks with Jade.",
+    "zh-Hans": "在 JEI 中查看 CraftEngine 物品和配方，用 Jade 识别自定义方块。"
+  }
+}
