@@ -6,6 +6,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -41,6 +42,29 @@ public final class JadeIconProtocol {
             appearance = requireAppearance(appearance);
             if (ceId.isEmpty() != (appearance.length == 0)) {
                 throw new IllegalArgumentException("furniture id and appearance must both be present or absent");
+            }
+        }
+    }
+
+    /** Asks the server which CraftEngine block actually occupies the client's looked-at block position. */
+    public record BlockProbe(int requestId, int x, int y, int z) {
+        public BlockProbe {
+            if (requestId < 0) throw new IllegalArgumentException("negative request id");
+        }
+    }
+
+    /**
+     * Empty {@code ceId} means the position is not a CraftEngine block. An empty appearance with a
+     * non-empty {@code ceId} means the block has no CraftEngine block-item appearance (the id is still
+     * authoritative for Jade's mod-name/detail lines).
+     */
+    public record BlockInfo(int requestId, String ceId, byte[] appearance) {
+        public BlockInfo {
+            if (requestId < 0) throw new IllegalArgumentException("negative request id");
+            if (ceId == null) throw new IllegalArgumentException("null CraftEngine id");
+            appearance = requireAppearance(appearance);
+            if (ceId.isEmpty() && appearance.length != 0) {
+                throw new IllegalArgumentException("empty CraftEngine id with appearance");
             }
         }
     }
@@ -94,6 +118,31 @@ public final class JadeIconProtocol {
     public static FurnitureIcon decodeFurnitureIcon(byte[] payload) {
         return read(payload, in -> new FurnitureIcon(
                 readVarInt(in), readVarInt(in), in.readUTF(), readAppearance(in)));
+    }
+
+    public static byte[] encodeBlockProbe(BlockProbe probe) {
+        return write(out -> {
+            writeVarInt(out, probe.requestId());
+            writeVarInt(out, probe.x());
+            writeVarInt(out, probe.y());
+            writeVarInt(out, probe.z());
+        });
+    }
+
+    public static BlockProbe decodeBlockProbe(byte[] payload) {
+        return read(payload, in -> new BlockProbe(readVarInt(in), readVarInt(in), readVarInt(in), readVarInt(in)));
+    }
+
+    public static byte[] encodeBlockInfo(BlockInfo info) {
+        return write(out -> {
+            writeVarInt(out, info.requestId());
+            out.writeUTF(info.ceId());
+            writeAppearance(out, info.appearance());
+        });
+    }
+
+    public static BlockInfo decodeBlockInfo(byte[] payload) {
+        return read(payload, in -> new BlockInfo(readVarInt(in), in.readUTF(), readAppearance(in)));
     }
 
     private static void writeAppearance(DataOutputStream out, byte[] appearance) throws IOException {

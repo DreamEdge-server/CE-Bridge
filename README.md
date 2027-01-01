@@ -28,6 +28,8 @@ CraftEngine 通过 `item_model` 等数据组件在**服务端到客户端的封�
 
 这些 Jade 图标和标题增强目前只在 `client/`（26.2 / 26.3）客户端实现，`client-legacy/` 的 1.21.11 客户端不包含这套新通道。
 
+当多个 CraftEngine 方块/状态共享同一个客户端视觉状态（例如都使用屏障、`auto_state: leaves` 等）时，仅凭客户端收到的方块状态无法唯一确定 CE 方块 ID，旧的 `视觉状态 -> ID/图标` 表只能保留最后一个条目。26.2 / 26.3 客户端因此在 Jade 悬停候选方块时按坐标发送 `block_probe`，服务端读取该位置真实的 CraftEngine 方块状态并返回准确的 CE ID 与物品外观；结果按维度/坐标/视觉状态短时缓存并定期刷新。像 Waystones 的 `*_active` 这类没有独立 `block_item`、只通过 `settings.item` 引用显示物品的方块，图标/外观会从 `settings.item` 指向的 CraftEngine 物品构建，避免回退成载体方块的名称和图标。
+
 ## 依赖要求(这里直接放构建时用的东西了)
 
 - 服务端：Paper/ASPaper，Minecraft 26.3、26.2 或 1.21.11，已安装并加载与服务器版本匹配的 [CraftEngine](https://craftengine.net/)。

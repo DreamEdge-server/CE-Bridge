@@ -20,6 +20,8 @@ public final class BridgeChannels {
             new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath("ceclientbridge", "block_icons"));
     public static final CustomPacketPayload.Type<ChunkPayload> FURNITURE_ICON =
             new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath("ceclientbridge", "furniture_icon"));
+    public static final CustomPacketPayload.Type<ChunkPayload> BLOCK_INFO =
+            new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath("ceclientbridge", "block_info"));
 
     private BridgeChannels() {
     }

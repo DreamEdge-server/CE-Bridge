@@ -11,10 +11,16 @@ import com.ceclientbridge.protocol.FixedWindowRateLimiter;
 import com.ceclientbridge.recipe.RecipeSyncListener;
 import com.ceclientbridge.sync.SyncManager;
 import com.ceclientbridge.version.BridgeServerTarget;
+import net.momirealms.craftengine.bukkit.api.CraftEngineBlocks;
 import net.momirealms.craftengine.bukkit.api.event.CraftEngineReloadEvent;
 import net.momirealms.craftengine.bukkit.api.CraftEngineFurniture;
 import net.momirealms.craftengine.bukkit.entity.furniture.BukkitFurniture;
+import net.momirealms.craftengine.core.block.BlockDefinition;
+import net.momirealms.craftengine.core.block.ImmutableBlockState;
 import net.momirealms.craftengine.core.item.Item;
+import org.bukkit.Location;
+import org.bukkit.World;
+import org.bukkit.block.Block;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.Bukkit;
 import org.bukkit.craftbukkit.entity.CraftPlayer;
@@ -36,6 +42,7 @@ public final class CraftEngineClientBridge extends JavaPlugin implements Listene
     private SyncManager syncManager;
     private final BridgeCompatibilityGate compatibilityGate = new BridgeCompatibilityGate();
     private final java.util.concurrent.ConcurrentHashMap<java.util.UUID, FixedWindowRateLimiter> furnitureProbeLimits = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<java.util.UUID, FixedWindowRateLimiter> blockProbeLimits = new java.util.concurrent.ConcurrentHashMap<>();
 
     @Override
     public void onEnable() {
@@ -48,8 +55,10 @@ public final class CraftEngineClientBridge extends JavaPlugin implements Listene
         getServer().getMessenger().registerOutgoingPluginChannel(this, BridgeChannels.SMITHING_DISPLAY);
         getServer().getMessenger().registerOutgoingPluginChannel(this, BridgeChannels.BLOCK_ICONS);
         getServer().getMessenger().registerOutgoingPluginChannel(this, BridgeChannels.FURNITURE_ICON);
+        getServer().getMessenger().registerOutgoingPluginChannel(this, BridgeChannels.BLOCK_INFO);
         getServer().getMessenger().registerIncomingPluginChannel(this, BridgeChannels.HELLO, this);
         getServer().getMessenger().registerIncomingPluginChannel(this, BridgeChannels.FURNITURE_PROBE, this);
+        getServer().getMessenger().registerIncomingPluginChannel(this, BridgeChannels.BLOCK_PROBE, this);
 
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getPluginManager().registerEvents(new RecipeSyncListener(this, syncManager), this);
@@ -74,6 +83,10 @@ public final class CraftEngineClientBridge extends JavaPlugin implements Listene
     public void onPluginMessageReceived(String channel, Player player, byte[] message) {
         if (BridgeChannels.FURNITURE_PROBE.equals(channel)) {
             handleFurnitureProbe(player, message);
+            return;
+        }
+        if (BridgeChannels.BLOCK_PROBE.equals(channel)) {
+            handleBlockProbe(player, message);
             return;
         }
         if (!BridgeChannels.HELLO.equals(channel)) return;
@@ -158,6 +171,68 @@ public final class CraftEngineClientBridge extends JavaPlugin implements Listene
         }
     }
 
+    /**
+     * Jade block identity probe. The vanilla-protocol carrier block state is not unique (many
+     * CraftEngine blocks share one state, and a block's state may be remapped on the way to the
+     * client), so the client asks by position instead of trusting its state-keyed cache. The reply
+     * carries the authoritative CraftEngine block id and that block's client-bound item appearance.
+     */
+    private void handleBlockProbe(Player player, byte[] message) {
+        if (!compatibilityGate.isCompatible(player.getUniqueId())
+                || !player.getListeningPluginChannels().contains(BridgeChannels.BLOCK_INFO)) {
+            return;
+        }
+        FixedWindowRateLimiter limiter = blockProbeLimits.computeIfAbsent(
+                player.getUniqueId(), ignored -> new FixedWindowRateLimiter(30, 1_000L));
+        if (!limiter.tryAcquire(System.currentTimeMillis())) return;
+        JadeIconProtocol.BlockProbe probe;
+        try {
+            probe = JadeIconProtocol.decodeBlockProbe(message);
+        } catch (IllegalArgumentException malformed) {
+            getLogger().warning("Rejected malformed Jade block probe from " + player.getName() + ": " + malformed.getMessage());
+            return;
+        }
+        if (Bukkit.isOwnedByCurrentRegion(player)) {
+            resolveBlockProbe(player, probe);
+        } else {
+            player.getScheduler().run(this, task -> resolveBlockProbe(player, probe), null);
+        }
+    }
+
+    private void resolveBlockProbe(Player player, JadeIconProtocol.BlockProbe probe) {
+        String ceId = "";
+        byte[] appearance = new byte[0];
+        try {
+            if (player.isOnline()) {
+                World world = player.getWorld();
+                if (probe.y() >= world.getMinHeight() && probe.y() < world.getMaxHeight()) {
+                    Location location = new Location(world, probe.x(), probe.y(), probe.z());
+                    if (Bukkit.isOwnedByCurrentRegion(location)
+                            && world.isChunkLoaded(probe.x() >> 4, probe.z() >> 4)
+                            && player.getLocation().distanceSquared(location) <= 4096.0) {
+                        Block block = world.getBlockAt(probe.x(), probe.y(), probe.z());
+                        ImmutableBlockState state = CraftEngineBlocks.getCustomBlockState(block);
+                        if (state != null) {
+                            BlockDefinition definition = state.owner().value();
+                            if (definition != null) {
+                                ceId = definition.id().asString();
+                                byte[] appearanceBytes = syncManager.blockAppearances().get(ceId);
+                                if (appearanceBytes != null) {
+                                    appearance = appearanceBytes;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            getLogger().log(java.util.logging.Level.WARNING, "Failed to resolve CraftEngine block probe for " + player.getName(), t);
+        }
+        long responseGeneration = (syncManager.generation() << 32) | (probe.requestId() & 0xFFFFFFFFL);
+        BridgeChannels.send(this, player, BridgeChannels.BLOCK_INFO, responseGeneration,
+                JadeIconProtocol.encodeBlockInfo(new JadeIconProtocol.BlockInfo(probe.requestId(), ceId, appearance)));
+    }
+
     private static boolean containsEntityId(BukkitFurniture furniture, int entityId) {
         if (furniture.entityId() == entityId) return true;
         for (int candidate : furniture.interactableEntityIds()) {
@@ -196,6 +271,7 @@ public final class CraftEngineClientBridge extends JavaPlugin implements Listene
     public void onQuit(PlayerQuitEvent event) {
         compatibilityGate.clear(event.getPlayer().getUniqueId());
         furnitureProbeLimits.remove(event.getPlayer().getUniqueId());
+        blockProbeLimits.remove(event.getPlayer().getUniqueId());
     }
 
     /** Pushes the full sync to one player. Runs inline when already on that player's owning thread - always
